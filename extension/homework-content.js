@@ -1,7 +1,7 @@
 (() => {
  if(window.top!==window)return;
  if(location.pathname!=='/webindex.action'&&!/^\/hw\/student\/student(?:Start|View)Homework\.action$/.test(location.pathname))return;
- const H=HomeworkLogic,VERSION='1.6.1',documentId=Date.now()+'-'+Math.random().toString(36).slice(2);let busy=false,lastAction=0,scan=null,offlineScan=null,panel=null,resumeButton=null,gradeSample=null,quotaSample=null,runSession=null;
+ const H=HomeworkLogic,VERSION='1.6.3',documentId=Date.now()+'-'+Math.random().toString(36).slice(2);let busy=false,lastAction=0,scan=null,offlineScan=null,panel=null,resumeButton=null,gradeSample=null,quotaSample=null,runSession=null;
  const chapterDocs=new Set();
  const send=async m=>{const r=await chrome.runtime.sendMessage(m);if(r?.error)throw Error(r.error);return r;};
  const get=()=>send({type:'HW_GET'});
@@ -88,7 +88,11 @@
    return;
   }
   if(s.phase==='scanOffline'){
-   if(cat&&sameCourse(cat.location.href,s.courses[s.courseIndex].url))await scanOfflineCatalog(s,cat);
+   const courseUrl=s.courses[s.courseIndex].url;
+   const directory=ds.find(d=>sameCourse(d.location.href,courseUrl)&&(
+    d===cat||(d.location.pathname==='/eduCourseBaseinfo/courseCata.action'&&d.readyState==='complete'&&d.querySelector('ul#course'))
+   ));
+   if(directory)await scanOfflineCatalog(s,directory);
    else if(info&&sameCourse(info.location.href,s.courses[s.courseIndex].url)){const a=link(info,'课程目录');if(!a)throw Error('未找到离线作业目录入口。');await click(a,s,'scanOffline');}return;
   }
   if(s.phase==='catalog'){
@@ -115,6 +119,18 @@
   for(const row of H.offlineRows(d))o.rows.set(row.id,row);
   const signature=JSON.stringify(H.offlineRows(d));if(signature!==o.signature){o.signature=signature;o.changedAt=Date.now();}
   const headers=Array.from(d.querySelectorAll('.parent_tit')).filter(H.visible);
+  // The platform also renders a real, empty tree for courses with no chapters.
+  // Give late chapters time to arrive; a nonzero offline quota needs a usable tree.
+  const root=d.querySelector('ul#course');
+  if(!headers.length&&!o.rows.size&&root){
+   if(root.childElementCount||root.textContent.trim()){o.changedAt=Date.now();return;}
+   const elapsed=Date.now()-o.changedAt;
+   if(elapsed<12000)return;
+   if(s.courses[s.courseIndex].offline?.quota?.total!==0){
+    if(elapsed>=25000)throw Error('课程目录为空，但本课有离线作业要求，无法核对提交状态。原缓存已保留。');
+    return;
+   }
+  }
   if(o.pending){
    if(Date.now()-o.pending.at<3500)return;
    const header=headers.find(e=>key(e)===o.pending.key),loaded=header?.closest('li')?.querySelector('ul');

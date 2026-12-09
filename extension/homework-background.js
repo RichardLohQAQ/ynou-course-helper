@@ -137,6 +137,53 @@
   }),error=>enqueue(async()=>{const live=await read();if(job!==identity||!live.running||live.session!==identity.session)return;job=null;if(error.retryable)await skipModelPaper(live,error);else await halt(live,safeError(error));}));
  }
  function safeError(error){return String(error?.message||'作业处理失败').replace(/sk-[A-Za-z0-9_-]+/g,'[已隐藏密钥]').replace(/Bearer\s+\S+/g,'Bearer [已隐藏]').slice(0,300);}
+ function isHome(url){
+  return CourseLogic.trusted(url)&&new URL(url).pathname==='/webindex.action';
+ }
+ async function checkHomeTab(tabId){
+  const tab=await chrome.tabs.get(tabId).catch(()=>null);
+  if(!isHome(tab?.url)||(tab.pendingUrl&&!isHome(tab.pendingUrl)))throw Error('教学平台首页已关闭或已跳转，请回到首页再开始。');
+  return tab;
+ }
+ async function checkOtherStudyTabs(){
+  const open=await chrome.tabs.query({url:H.origin+'/*'});
+  if(open.some(t=>/\/play\/playVideo\.action|\/hw\/student\//.test(new URL(t.url).pathname)))throw Error('请先关闭已有的视频和作业窗口，再开始。');
+ }
+ const missingScanReceiver=Symbol('missing scan receiver');
+ async function scanHomePing(tabId,afterReload=false){
+  try{return await messageTab(tabId,{type:'HW_PING'});}
+  catch(error){
+   if(/receiving end does not exist/i.test(error.message))return missingScanReceiver;
+   if(afterReload&&/message (?:port|channel) closed|页面连接超时/i.test(error.message))return undefined;
+   throw Error('无法读取教学平台首页状态，请检查页面是否可以正常打开，再重新扫描。');
+  }
+ }
+ async function connectScanHome(tabId){
+  const initial=await scanHomePing(tabId);
+  if(initial?.ready&&initial.version===VERSION)return initial;
+  const oldVersion=initial?.ready&&typeof initial.version==='string'&&initial.version&&initial.version!==VERSION;
+  if(initial!==missingScanReceiver&&!oldVersion)throw Error('首页脚本未正确响应，请刷新教学平台首页后再扫描。');
+
+  // Refresh only the selected home tab, before creating a scan or changing its cache.
+  await checkOtherStudyTabs();
+  await checkHomeTab(tabId);
+  try{await chrome.tabs.reload(tabId);}
+  catch{throw Error('教学平台首页刷新失败，请手动刷新后再扫描。');}
+  const deadline=Date.now()+8000;
+  let ready;
+  do{
+   await new Promise(resolve=>setTimeout(resolve,400));
+   await checkHomeTab(tabId);
+   ready=await scanHomePing(tabId,true);
+   if(ready?.ready&&ready.version===VERSION&&ready.userKey){
+    await checkOtherStudyTabs();
+    await checkHomeTab(tabId);
+    return ready;
+   }
+  }while(Date.now()<deadline);
+  if(ready?.ready&&ready.version===VERSION)throw Error('首页已连接，但还未识别到登录账号，请确认已登录后再扫描。');
+  throw Error('已刷新教学平台首页，仍未连接到新版页面脚本。请检查扩展是否获准访问教学平台，再重新扫描。');
+ }
  async function handle(m,sender){
   let s=await read();const popup=sender.url===chrome.runtime.getURL('popup.html')&&(sender.frameId==null||sender.frameId===0);
   const page=sender.tab&&sender.frameId===0&&CourseLogic.trusted(sender.url);
@@ -182,9 +229,9 @@
   if((m.type==='SCAN_ALL'||m.type==='HW_SCAN'||m.type==='HW_START')&&popup){
    if(s.running||(await chrome.storage.session.get('run')).run?.running)throw Error('请先停止当前视频或作业任务。');
    if(m.type==='HW_START')await requireConfig();
-   const tab=await chrome.tabs.get(m.tabId);if(!CourseLogic.trusted(tab?.url)||new URL(tab.url).pathname!=='/webindex.action')throw Error('请在教学平台首页打开插件。');
-   const open=await chrome.tabs.query({url:H.origin+'/*'});if(open.some(t=>/\/play\/playVideo\.action|\/hw\/student\//.test(new URL(t.url).pathname)))throw Error('请先关闭已有的视频和作业窗口，再开始。');
-   const ready=await messageTab(tab.id,{type:'HW_PING'});if(!ready?.ready||ready.version!==VERSION)throw Error('请刷新教学平台首页，加载新版作业脚本。');
+   const tab=await checkHomeTab(m.tabId);
+   await checkOtherStudyTabs();
+   const ready=m.type==='SCAN_ALL'?await connectScanHome(tab.id):await messageTab(tab.id,{type:'HW_PING'});if(!ready?.ready||ready.version!==VERSION)throw Error('请刷新教学平台首页，加载新版作业脚本。');
    if(!ready.userKey)throw Error('无法确认当前登录账号。');
    const cached=(await chrome.storage.local.get(CACHE))[CACHE];const scanning=m.type==='HW_SCAN'||m.type==='SCAN_ALL';
    if(!scanning&&(!cached||cached.userKey!==ready.userKey||!cached.courses?.length||!cached.courses.every(c=>H.validQuota(c.homework))))throw Error('请先手动扫描当前账号的网上作业进度。');

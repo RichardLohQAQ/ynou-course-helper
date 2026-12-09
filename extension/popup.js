@@ -1,8 +1,20 @@
 const $ = id => document.getElementById(id);
-const POPUP_VERSION='1.6.1';
+const POPUP_VERSION='1.6.3';
 let actionError='',connectionError='',pending=false,snapshot=null,refreshPromise=null,listSignature='',resultsSignature='',settingsLoaded=false,selectedSection='homework';
 const sections=['video','homework','offline'];
-async function send(m){const r=await chrome.runtime.sendMessage(m);if(!r)throw Error('后台未连接，请重新加载扩展。');if(r.error)throw Error(r.error);return r;}
+async function send(m){
+ let result;
+ try{result=await chrome.runtime.sendMessage(m);}
+ catch(error){
+  if(/Receiving end does not exist|Extension context invalidated/i.test(error.message)){
+   throw Error('助手窗口无法连接扩展后台。请关闭这个助手窗口，再从教学平台首页点击扩展图标打开。');
+  }
+  throw error;
+ }
+ if(!result)throw Error('后台未连接，请重新加载扩展。');
+ if(result.error)throw Error(result.error);
+ return result;
+}
 function notice(id,text){$(id).textContent=text;$(id).hidden=!text;}
 const validQuota=q=>!!q&&Number.isInteger(q.current)&&q.current>=0&&Number.isInteger(q.total)&&q.total>=0;
 const full=q=>validQuota(q)&&q.current>=q.total;

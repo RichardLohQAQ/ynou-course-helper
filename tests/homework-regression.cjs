@@ -78,9 +78,11 @@ test('只有图片没有文字时不会把空题发送给模型',()=>{
  const d=dom(question(1)).window.document;d.querySelector('.qcontent').innerHTML='<img src="/diagram.png" alt="整道题在图片中">';assert.throws(()=>H.questions(d),/题干为空/);
 });
 
-async function harness({counts=[0,3,3,3,4],total=4,questionCount=2,existingGrades=[],unmarkedDirectory=false,holdModel=false,extraCourse=false,secondTotal=0,videos=['40/40','0/0'],staleUntilHome=false,missingHomeLink=false,holdHomeNavigation=false,passed=[],reverseHome=false,directoryTitles=null,chapterTitle='在线作业',imageQuestion=0,uncertainRounds=[],holdReview=false,modelFailures=[],holdRounds=[],offlineQuotas=['0/4','0/0'],offlineItems=[],offlineMode='normal'}={}){
+async function harness({counts=[0,3,3,3,4],total=4,questionCount=2,existingGrades=[],unmarkedDirectory=false,holdModel=false,extraCourse=false,secondTotal=0,videos=['40/40','0/0'],staleUntilHome=false,missingHomeLink=false,holdHomeNavigation=false,passed=[],reverseHome=false,directoryTitles=null,chapterTitle='在线作业',imageQuestion=0,uncertainRounds=[],holdReview=false,modelFailures=[],holdRounds=[],offlineQuotas=['0/4','0/0'],offlineItems=[],offlineMode='normal',receiverFault=null}={}){
  const clock={now:100000},workerTimers=require('./background-timers.cjs')(clock),stats={opens:[],closes:[],submits:[],viewClicks:[],checks:[],homeClicks:[],route:[],visits:[],publications:0,modelCalls:0,chapterClicks:0},tabs=new Map(),receivers=new Map();
  const mainId=1,courseUrl=i=>origin+'/eduCourseBaseinfo/courseinfo.action?num=num1&courseId=c'+i+'&classId=k'+i,catUrl=i=>origin+'/eduCourseBaseinfo/courseCata.action?num=num2&courseId=c'+i+'&classId=k'+i;
+ const reloads=[];
+ let receiver=receiverFault;
  let local={homeworkSettings:{schema:2,baseUrl:'https://models.example/v1',apiKey:'test-key-custom',model:'custom-chat'},homeworkCache:{userKey:'欢迎您:测试',courses:[{url:courseUrl(0),title:'测试科目',homework:H.quota(counts[0]+'/'+total)},...(extraCourse?[{url:courseUrl(1),title:secondTotal?'下一科目':'无作业科目',homework:H.quota('0/'+secondTotal)}]:[])]},courseCache:{userKey:'欢迎您:测试',courses:[]}},session={},messageListener,removedListeners=[],alarmListeners=[],alarms=new Map(),worker,frame,course=0,verification=0,nextTab=10,paperDom,modelResolve;
  let mainDom=dom('<p>欢迎您:测试个人设置</p><a href="'+origin+'/webindex.action">首页</a><iframe id="contentFrame"></iframe>',origin+'/webindex.action');
  function wireMain(){
@@ -99,8 +101,22 @@ async function harness({counts=[0,3,3,3,4],total=4,questionCount=2,existingGrade
  function storage(obj){return {get:async keys=>{if(keys==null)return storedValue(obj);const result={};for(const k of Array.isArray(keys)?keys:[keys])result[k]=storedValue(obj[k]);return result;},set:async value=>{if(obj===local&&value.courseCache&&value.homeworkCache)stats.publications++;Object.assign(obj,storedValue(value));}};}
  const permissionState={allowed:true};const chrome={permissions:{contains:async()=>permissionState.allowed},storage:{local:storage(local),session:storage(session)},runtime:{getURL:p=>'chrome-extension://test/'+p,onMessage:{addListener:fn=>messageListener=fn}},tabs:{
   query:async opts=>[...tabs.values()].filter(t=>!opts?.url||t.url.startsWith(origin)),get:async id=>{if(!tabs.has(id))throw Error('missing');return tabs.get(id);},remove:async id=>{tabs.delete(id);receivers.delete(id);stats.closes.push(id);for(const listener of removedListeners)listener(id);},
-  reload:async()=>{throw Error('核对必须点击页面首页入口，不能用浏览器刷新代替');},
-  sendMessage:async(id,m)=>{let result;for(const receive of receivers.get(id)||[])receive(m,{},r=>result=r);return result;},onRemoved:{addListener:fn=>removedListeners.push(fn)}
+  reload:async id=>{
+   if(!receiverFault)throw Error('核对必须点击页面首页入口，不能用浏览器刷新代替');
+   reloads.push(id);
+   if(receiverFault==='permanent')return;
+   receiver='loading';tabs.get(id).status='loading';
+   workerTimers.setTimeout(()=>{receiver=null;tabs.get(id).status='complete';},1000);
+  },
+  sendMessage:async(id,m)=>{
+   if(id===mainId&&m.type==='HW_PING'&&receiver){
+    if(receiver==='old')return {ready:true,version:'0.0.1',userKey:'欢迎您:测试'};
+    if(receiver==='navigate')tabs.set(id,{id,url:'https://other.example/'});
+    if(receiver==='navigating')tabs.get(id).pendingUrl='https://other.example/';
+    throw Error('Could not establish connection. Receiving end does not exist.');
+   }
+   let result;for(const receive of receivers.get(id)||[])receive(m,{},r=>result=r);return result;
+  },onRemoved:{addListener:fn=>removedListeners.push(fn)}
  },alarms:{get:async n=>alarms.get(n),create:async(n,options)=>alarms.set(n,options),clear:async n=>alarms.delete(n),onAlarm:{addListener:fn=>alarmListeners.push(fn)}}};
  const popup={url:'chrome-extension://test/popup.html'},sender=id=>({tab:{id},frameId:0,url:tabs.get(id)?.url});
  const call=(m,from=popup)=>new Promise(resolve=>messageListener(m,from,resolve));
@@ -158,6 +174,12 @@ async function harness({counts=[0,3,3,3,4],total=4,questionCount=2,existingGrade
     const next=d.createElement('li');next.innerHTML='<span class="parent_tit" id="offlineSecond" title="Expand this branch">第二组离线作业</span>';d.querySelector('#course').append(next);next.querySelector('span').onclick=()=>{li.querySelector('ul')?.remove();li.querySelector('span').title='Expand this branch';next.querySelector('span').title='Collapse this branch';insert(next,offlineItems[course].slice(1));};
    }
   }
+  if(kind==='catalog'&&course===0&&['emptyRoot','delayedRoot'].includes(offlineMode)){
+   const root=frame.window.document.querySelector('ul#course');
+   const chapters=Array.from(root.children);
+   root.replaceChildren();
+   if(offlineMode==='delayedRoot')workerTimers.setTimeout(()=>root.append(...chapters),6000);
+  }
  }
  function startUrl(i){return origin+'/hw/student/studentStartHomework.action?eduCourseClassPaper.conOtherId=paper'+i+'&eduCourseClassPaper.courseActivityId=r'+i+'&eduCourseClassPaper.classId=k0';}
  function viewUrl(i){return origin+'/hw/student/studentViewHomework.action?paper_id=paper'+i+'&studentClass=k0';}
@@ -175,10 +197,55 @@ async function harness({counts=[0,3,3,3,4],total=4,questionCount=2,existingGrade
   loadController(paperDom,id);
  }
  setFrame('home');boot();loadController(mainDom,1);await settle();
- async function advance(){await workerTimers.advance(2000);await settle();}
+ async function advance(ms=2000){await workerTimers.advance(ms);await settle();}
  async function until(predicate,limit=300){for(let i=0;i<limit;i++){if(predicate(session.homeworkRun||{}))return;await advance();}throw Error('未到达目标: '+JSON.stringify({phase:session.homeworkRun?.phase,status:session.homeworkRun?.status,stats}));}
- return {call,stats,session,local,tabs,popup,permissionState,worker:()=>worker,advance,until,sender,mainDom,paper:()=>paperDom,resolveModel:()=>modelResolve?.(),restart:async()=>{boot();await settle();},reloadMain:()=>{mainDom=dom('<p>欢迎您:测试个人设置</p><a href="'+origin+'/webindex.action">首页</a><iframe id="contentFrame"></iframe>',origin+'/webindex.action');wireMain();setFrame('home');loadController(mainDom,mainId);},alarm:async()=>{workerTimers.clearAll();for(const f of alarmListeners)f({name:'ynou-homework-wake'});await settle();},async start(type='HW_START'){const s=await call({type,tabId:1});assert.ok(!s.error,s.error);},state:()=>session.homeworkRun};
+ return {call,stats,reloads,session,local,tabs,popup,permissionState,worker:()=>worker,advance,until,sender,mainDom,paper:()=>paperDom,resolveModel:()=>modelResolve?.(),restart:async()=>{boot();await settle();},reloadMain:()=>{mainDom=dom('<p>欢迎您:测试个人设置</p><a href="'+origin+'/webindex.action">首页</a><iframe id="contentFrame"></iframe>',origin+'/webindex.action');wireMain();setFrame('home');loadController(mainDom,mainId);},alarm:async()=>{workerTimers.clearAll();for(const f of alarmListeners)f({name:'ynou-homework-wake'});await settle();},async start(type='HW_START'){const s=await call({type,tabId:1});assert.ok(!s.error,s.error);},state:()=>session.homeworkRun};
 }
+
+async function startScanWithVirtualClock(h){
+ let done=false;
+ const result=h.call({type:'SCAN_ALL',tabId:1}).finally(()=>{done=true;});
+ await settle();
+ for(let i=0;i<120&&!done;i++)await h.advance(500);
+ assert.ok(done,'扫描启动必须在有界时间内返回');
+ return result;
+}
+
+test('统一扫描遇到首页接收端缺失或版本过旧，仅重载目标首页一次并完成扫描',async()=>{
+ for(const receiverFault of ['missing','old']){
+  const h=await harness({receiverFault,extraCourse:true});
+  const result=await startScanWithVirtualClock(h);
+  assert.ok(!result.error,result.error);
+  await h.until(s=>!s.running&&s.phase==='done');
+  assert.deepEqual(h.reloads,[1]);
+  assert.deepEqual(h.stats.visits,[0,1]);
+  assert.equal(h.stats.publications,1);
+  assert.equal(h.stats.opens.length,0);
+  assert.equal(h.stats.modelCalls,0);
+ }
+});
+
+test('首页接收端在重载后仍缺失时返回中文错误且保留原缓存',async()=>{
+ const h=await harness({receiverFault:'permanent'});
+ const before=structuredClone(h.local);
+ const result=await startScanWithVirtualClock(h);
+ assert.match(result.error,/[\u4e00-\u9fff]/u);
+ assert.doesNotMatch(result.error,/Receiving end/);
+ assert.deepEqual(h.reloads,[1]);
+ assert.deepEqual(h.local,before);
+ assert.ok(!h.state()?.running);
+});
+
+test('探测首页接收端期间标签已导航到其他网站时不重载',async()=>{
+ for(const receiverFault of ['navigating','navigate']){
+  const h=await harness({receiverFault});
+  const result=await startScanWithVirtualClock(h);
+  assert.ok(result.error);
+  assert.deepEqual(h.reloads,[]);
+  assert.equal(h.stats.publications,0);
+  assert.ok(!h.state()?.running);
+ }
+});
 
 // Fixture for the paused state created by 1.4.8. New runs do not pause for uncertainty.
 test('未配置或旧版私有配置不能启动网上作业，但无模型的统一扫描仍可完成',async()=>{
@@ -456,6 +523,45 @@ test('离线章节返回无内容时继续扫描，章节没有加载或离线�
   const h=await harness(options),old=structuredClone({video:h.local.courseCache,homework:h.local.homeworkCache});await h.start('SCAN_ALL');await h.until(s=>!s.running);
   assert.equal(h.state().phase,'stopped');assert.equal(h.stats.publications,0);assert.deepEqual(h.local.courseCache,old.video);assert.deepEqual(h.local.homeworkCache,old.homework);assert.equal(h.stats.opens.length,0);assert.equal(h.stats.modelCalls,0);
  }
+});
+
+test('统一扫描首科离线配额为0/0且目录根为空时继续下一科',async()=>{
+ const secondCourseItems=[{id:'report',title:'课程报告',status:'已提交'}];
+ const h=await harness({extraCourse:true,total:0,videos:['0/0','4/4'],offlineMode:'emptyRoot',offlineQuotas:['0/0','0/1'],offlineItems:[[],secondCourseItems]});
+ await h.start('SCAN_ALL');
+ await h.until(s=>!s.running);
+ assert.equal(h.state().phase,'done',h.state().status);
+ assert.deepEqual(h.stats.visits,[0,1]);
+ assert.equal(h.stats.publications,1);
+ const [first,second]=h.local.homeworkCache.courses;
+ assert.equal(first.offline.catalogComplete,true);
+ assert.equal(first.offline.quota.label,'0/0');
+ assert.deepEqual(first.offline.items,[]);
+ assert.equal(second.offline.items[0].id,'report');
+});
+
+test('统一扫描遇到正离线配额与空目录根时停止并保留原缓存',async()=>{
+ const h=await harness({extraCourse:true,offlineMode:'emptyRoot',offlineQuotas:['0/1','0/0']});
+ const old=structuredClone({video:h.local.courseCache,homework:h.local.homeworkCache});
+ await h.start('SCAN_ALL');
+ await h.until(s=>!s.running);
+ assert.equal(h.state().phase,'stopped',h.state().status);
+ assert.deepEqual(h.stats.visits,[0]);
+ assert.equal(h.stats.publications,0);
+ assert.deepEqual(h.local.courseCache,old.video);
+ assert.deepEqual(h.local.homeworkCache,old.homework);
+});
+
+test('离线配额为0/0而空目录根稍后填入章节时仍收集实际条目',async()=>{
+ const h=await harness({offlineMode:'delayedRoot',offlineQuotas:['0/0'],offlineItems:[[{id:'late',title:'补充练习',status:'已提交'}]]});
+ await h.start('SCAN_ALL');
+ await h.until(s=>!s.running);
+ assert.equal(h.state().phase,'done',h.state().status);
+ assert.equal(h.stats.publications,1);
+ const offline=h.local.homeworkCache.courses[0].offline;
+ assert.equal(offline.quota.label,'0/0');
+ assert.deepEqual(offline.items.map(item=>item.id),['late']);
+ assert.equal(offline.summary.pending,1);
 });
 
 test('离线章节延迟加载时等待，展开下一组导致旧节点删除时仍保留原条目与页面顺序',async()=>{

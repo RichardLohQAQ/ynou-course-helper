@@ -15,7 +15,7 @@ function harness(existingVideos=[]){
  const videoUrl='https://teach.ynou.edu.cn/play/playVideo.action?ksId=abc&courseId=course-a&classId=class-a';
  const tabs=new Map([[1,{id:1,url:'https://teach.ynou.edu.cn/webindex.action'}],[2,{id:2,openerTabId:1,url:videoUrl}],[3,{id:3,openerTabId:9,url:videoUrl}]]);
  const closed=[],messages=[],live=[tabs.get(1),...existingVideos],clock={now:Date.now()},behavior={failClose:false};
- const chrome={storage:{local:{get:async()=>structuredClone(local),set:async s=>{Object.assign(local,structuredClone(s));}},session:{get:async()=>structuredClone(state),set:async s=>{state=structuredClone(s);}}},runtime:{getURL:p=>'chrome-extension://test/'+p,onMessage:{addListener:f=>listener=f}},tabs:{query:async()=>live,get:async id=>tabs.get(id),remove:async id=>{if(behavior.failClose)throw Error('测试关闭失败');closed.push(id);},sendMessage:async(id,m)=>{if(m.type==='PING')return {ready:true,version:behavior.pageVersion||'1.6.1',userKey:'测试账号'};messages.push([id,m]);},onRemoved:{addListener:f=>removed=f}}};
+ const chrome={storage:{local:{get:async()=>structuredClone(local),set:async s=>{Object.assign(local,structuredClone(s));}},session:{get:async()=>structuredClone(state),set:async s=>{state=structuredClone(s);}}},runtime:{getURL:p=>'chrome-extension://test/'+p,onMessage:{addListener:f=>listener=f}},tabs:{query:async()=>live,get:async id=>tabs.get(id),remove:async id=>{if(behavior.failClose)throw Error('测试关闭失败');closed.push(id);},sendMessage:async(id,m)=>{if(m.type==='PING')return {ready:true,version:behavior.pageVersion||'1.6.3',userKey:'测试账号'};messages.push([id,m]);},onRemoved:{addListener:f=>removed=f}}};
  const baseQuery=chrome.tabs.query;
  chrome.tabs.query=async options=>{if(behavior.queryFails)throw Error('无法读取窗口列表');return baseQuery(options);};
  const baseMessage=chrome.tabs.sendMessage;
@@ -39,9 +39,9 @@ test('旧版页面脚本必须刷新后才能启动，停止后明确指向已�
  const h=harness();h.behavior.pageVersion='1.3.1';
  assert.match((await h.call({type:'SCAN',tabId:1},h.popup)).error,/刷新教学平台首页/);
  assert.equal((await h.call({type:'GET'},h.popup)).running,false);
- h.behavior.pageVersion='1.6.1';await h.call({type:'SCAN',tabId:1},h.popup);
+ h.behavior.pageVersion='1.6.3';await h.call({type:'SCAN',tabId:1},h.popup);
  await h.call({type:'STOP'},h.popup);const s=await h.call({type:'GET'},h.popup);
- assert.equal(s.buildVersion,'1.6.1');assert.match(s.status,/使用缓存开始学习/);
+ assert.equal(s.buildVersion,'1.6.3');assert.match(s.status,/使用缓存开始学习/);
  const event=s.diagnosis.events.find(event=>event.kind==='automation-stop');assert.equal(event.source,'popup');assert.equal(event.reason,s.status);
 });
 test('插件没有直接导航、后台 iframe 或观看记录接口',()=>{const src=['content.js','background.js'].map(f=>fs.readFileSync('extension/'+f,'utf8')).join('\n');assert.doesNotMatch(src,/tabs\.update|location\.(?:href\s*=|assign|replace)|createElement\(['"]iframe|fetch\(/);});
@@ -223,7 +223,7 @@ test('停止后手动打开的视频报错也能保存，历史记录跨重启�
  assert.equal((await h.call({type:'PLAYER_EARLY'},h.other)).running,false);
  h.live.push(h.tabs.get(3));
  await h.call({type:'PLAYER_DIAGNOSTIC',data:{kind:'platform-multiple-window',markers:[{keyTag:'abcd',value:'secret-value',category:'playback'}]}},h.other);
- const s=await h.call({type:'GET'},h.popup);assert.equal(s.running,false);assert.equal(s.diagnosis.version,'1.6.1');
+ const s=await h.call({type:'GET'},h.popup);assert.equal(s.running,false);assert.equal(s.diagnosis.version,'1.6.3');
  assert.ok(s.diagnosis.events.some(e=>e.kind==='automation-stop'));
  const warning=s.diagnosis.events.find(e=>e.kind==='platform-multiple-window');
  assert.equal(warning.scope,'manual');assert.equal(warning.videoWindowCount,1);assert.equal(warning.markers[0].value,'[redacted]');

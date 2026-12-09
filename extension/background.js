@@ -1,6 +1,6 @@
 importScripts('logic.js');
 let serial=Promise.resolve();
-const VERSION='1.6.1',MONITOR='ynou-local-window-check',CONTACT_TIMEOUT=180000;
+const VERSION='1.6.3',MONITOR='ynou-local-window-check',CONTACT_TIMEOUT=180000;
 let monitorKnown=false;
 let mainWakeTimer=null;
 const MAIN_PHASES=new Set(['home','info','catalog','verify','batchInfo','skipCourse','scanHome','scanInfo']);

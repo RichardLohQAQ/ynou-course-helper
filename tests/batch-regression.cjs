@@ -29,7 +29,7 @@ async function setup({counts=[2,35,39,40],total=40,resources=46,second=true,paus
  const chrome={storage:{session:{get:async()=>({run:structuredClone(run)}),set:async obj=>run=structuredClone(obj.run)},local:{get:async()=>structuredClone(local),set:async obj=>Object.assign(local,structuredClone(obj))}},runtime:{getURL:p=>'chrome-extension://test/'+p,onMessage:{addListener:fn=>listener=fn}},tabs:{
   query:async()=>[...tabs.values()],get:async id=>tabs.get(id),
   remove:async id=>{stats.closed.push(id);tabs.delete(id);removed(id);},
-  sendMessage:async(id,m)=>{if(m.type==='PING')return {ready:true,version:'1.6.1',userKey:'测试账号'};if(m.type==='WAKE_MAIN')stats.wakes.push(id);let response;receivers.get(id)?.(m,{},value=>response=value);return response;},
+  sendMessage:async(id,m)=>{if(m.type==='PING')return {ready:true,version:'1.6.3',userKey:'测试账号'};if(m.type==='WAKE_MAIN')stats.wakes.push(id);let response;receivers.get(id)?.(m,{},value=>response=value);return response;},
   onRemoved:{addListener:fn=>removed=fn}
  }};
  let alarm,alarmListener;

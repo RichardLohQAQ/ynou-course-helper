@@ -1,6 +1,6 @@
 (() => {
  if(window.top!==window)return;
- const VERSION='1.6.1',L=CourseLogic,sleep=ms=>new Promise(r=>setTimeout(r,ms));
+ const VERSION='1.6.3',L=CourseLogic,sleep=ms=>new Promise(r=>setTimeout(r,ms));
  let busy=false,waitSince=Date.now(),lastAction=0,videoBound=null,playAttempted=false,startError="",hasPlayed=false,boundAt=0,lastTime=0,lastAdvance=Date.now(),ending=false,panel;
  let catalogScan=null,lastTickAt=0,lastWakeAt=0,activeToken=null,transition=null,sidebarSearch=null,mediaRevision=0,endedHandler,playingHandler,oldInfo=null;
  const chapterDocuments=new Map();let chapterActionSequence=0,emptyChaptersSkipped=0;

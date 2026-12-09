@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "云开课程连播助手",
-  "version": "1.6.1",
+  "version": "1.6.3",
   "description": "扫描并缓存视频、网上作业与离线提交状态；显示三类进度与待批改明细，支持视频连播和网上作业按批核对。",
   "minimum_chrome_version": "116",
   "permissions": [
