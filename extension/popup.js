@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const POPUP_VERSION='1.6.3';
+const POPUP_VERSION='1.6.4';
 let actionError='',connectionError='',pending=false,snapshot=null,refreshPromise=null,listSignature='',resultsSignature='',settingsLoaded=false,selectedSection='homework';
 const sections=['video','homework','offline'];
 async function send(m){

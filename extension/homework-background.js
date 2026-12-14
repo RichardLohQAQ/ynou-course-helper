@@ -290,7 +290,8 @@
    return publicState(await openPaper(s,next),sender);
   }
   if(m.type==='HW_NEXT_PAPER'&&main&&s.phase==='nextPaper'){
-   const next=s.queue.find(r=>!r.complete&&!s.attempted.includes(r.id));if(!next){beginVerify(s,'本批目录已用完，返回首页重进本科核对实际进度',Math.min(s.batch.total,s.batch.baseline+s.batch.completed));return publicState(await save(s),sender);}
+   const visible=new Set(Array.isArray(m.visibleIds)?m.visibleIds:[]);
+   const next=s.queue.find(r=>visible.has(r.id)&&!r.complete&&!s.attempted.includes(r.id));if(!next){beginVerify(s,'本批目录已用完，返回首页重进本科核对实际进度',Math.min(s.batch.total,s.batch.baseline+s.batch.completed));return publicState(await save(s),sender);}
    return publicState(await openPaper(s,next),sender);
   }
   if(m.type==='HW_CLAIM_OPEN'&&main&&s.phase==='opening'&&m.token===s.pending?.token){if(s.openClicked)return {running:false};s.openClicked=true;return publicState(await save(s),sender);}

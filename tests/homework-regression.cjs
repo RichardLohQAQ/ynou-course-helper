@@ -78,7 +78,7 @@ test('只有图片没有文字时不会把空题发送给模型',()=>{
  const d=dom(question(1)).window.document;d.querySelector('.qcontent').innerHTML='<img src="/diagram.png" alt="整道题在图片中">';assert.throws(()=>H.questions(d),/题干为空/);
 });
 
-async function harness({counts=[0,3,3,3,4],total=4,questionCount=2,existingGrades=[],unmarkedDirectory=false,holdModel=false,extraCourse=false,secondTotal=0,videos=['40/40','0/0'],staleUntilHome=false,missingHomeLink=false,holdHomeNavigation=false,passed=[],reverseHome=false,directoryTitles=null,chapterTitle='在线作业',imageQuestion=0,uncertainRounds=[],holdReview=false,modelFailures=[],holdRounds=[],offlineQuotas=['0/4','0/0'],offlineItems=[],offlineMode='normal',receiverFault=null}={}){
+async function harness({counts=[0,3,3,3,4],total=4,questionCount=2,existingGrades=[],unmarkedDirectory=false,holdModel=false,extraCourse=false,secondTotal=0,videos=['40/40','0/0'],staleUntilHome=false,missingHomeLink=false,holdHomeNavigation=false,passed=[],reverseHome=false,directoryTitles=null,chapterTitle='在线作业',imageQuestion=0,uncertainRounds=[],holdReview=false,modelFailures=[],holdRounds=[],offlineQuotas=['0/4','0/0'],offlineItems=[],offlineMode='normal',receiverFault=null,pagedHome=false,hiddenPapers=[]}={}){
  const clock={now:100000},workerTimers=require('./background-timers.cjs')(clock),stats={opens:[],closes:[],submits:[],viewClicks:[],checks:[],homeClicks:[],route:[],visits:[],publications:0,modelCalls:0,chapterClicks:0},tabs=new Map(),receivers=new Map();
  const mainId=1,courseUrl=i=>origin+'/eduCourseBaseinfo/courseinfo.action?num=num1&courseId=c'+i+'&classId=k'+i,catUrl=i=>origin+'/eduCourseBaseinfo/courseCata.action?num=num2&courseId=c'+i+'&classId=k'+i;
  const reloads=[];
@@ -140,13 +140,24 @@ async function harness({counts=[0,3,3,3,4],total=4,questionCount=2,existingGrade
   d.window.Date=class extends Date{static now(){return clock.now;}};
   // All webpage intervals/timeouts are frozen. Only real background messages drive the flow.
   d.window.setInterval=()=>0;d.window.setTimeout=()=>0;
-  for(const file of ['homework-logic.js','homework-model.js','homework-content.js'])d.window.eval(fs.readFileSync(dir+file,'utf8'));
+  for(const file of ['logic.js','homework-logic.js','homework-model.js','homework-content.js'])d.window.eval(fs.readFileSync(dir+file,'utf8'));
  }
  function setFrame(kind){
   if(kind==='home'){
    const order=[0,...(extraCourse?[1]:[])];if(reverseHome)order.reverse();
-   frame=dom(order.map(i=>`<li><span class="coursetit">${i?(secondTotal?'下一科目':'无作业科目'):'测试科目'}</span><a class="studybtn" href="${courseUrl(i)}">学习</a></li>`).join(''),origin+'/webContent.action');
-   frame.window.document.querySelectorAll('a').forEach((a,index)=>a.onclick=e=>{e.preventDefault();const i=order[index];course=i;stats.visits.push(i);if(session.homeworkRun?.phase==='verifyInfo')stats.route.push('course:'+i);setFrame('info');});return;
+   frame=dom('<ul id="courses"></ul><div id="pager"></div>',origin+'/webContent.action');
+   const d=frame.window.document;
+   const display=indices=>{
+    if(frame.window.document!==d)return;
+    d.querySelector('#courses').innerHTML=indices.map(i=>`<li><span class="coursetit">${i?(secondTotal?'下一科目':'无作业科目'):'测试科目'}</span><a class="studybtn" href="${courseUrl(i)}">学习</a></li>`).join('');
+    d.querySelectorAll('.studybtn').forEach((a,index)=>a.onclick=e=>{e.preventDefault();const i=indices[index];course=i;stats.visits.push(i);if(session.homeworkRun?.phase==='verifyInfo')stats.route.push('course:'+i);setFrame('info');});
+   };
+   const page=n=>{
+    const pager=d.querySelector('#pager');pager.innerHTML=`<a class="current">${n}</a>`+(n===1?'<a class="arrowright" href="#">下一页</a>':'<a class="pagebar-first" href="#">首页</a>');
+    pager.querySelector('a[href]').onclick=e=>{e.preventDefault();const next=3-n;page(next);workerTimers.setTimeout(()=>display([order[next-1]]),4000);};
+   };
+   if(pagedHome){page(1);display([order[0]]);}else display(order);
+   return;
   }
   const nav=`<a href="${courseUrl(course)}">课程信息</a><a href="${catUrl(course)}">课程目录</a>`;
   if(kind==='info')frame=dom(nav+`<span id="course_Code">13521</span><li><span>视频进度</span><span id="actualvideo">${videos[course]||''}</span></li><li><span>离线作业进度</span><span id="work">${offlineQuotas[course]||''}</span></li><li><span>网上作业进度</span><span id="testnum">${course?'0/'+secondTotal:counts[Math.min(verification,counts.length-1)]+'/'+total}</span></li>`,courseUrl(course));
@@ -156,6 +167,7 @@ async function harness({counts=[0,3,3,3,4],total=4,questionCount=2,existingGrade
    stats.chapterClicks++;const header=frame.window.document.querySelector('.parent_tit');header.title='Collapse this branch';if(header.nextElementSibling)return;
    const ul=frame.window.document.createElement('ul');ul.innerHTML=Array.from({length:directoryTitles?.length||8},(_,i)=>`<li><a href="javascript:void(0)" onclick="viewPaper('paper${i}','r${i}',this)">${directoryTitles?.[i]||'第'+[10,2,1,4,5,6,7,8][i]+'章 网上作业'}</a><span class="tree-conr">${passed.includes(i)?'及格':!unmarkedDirectory&&i<counts[0]?'已学':'未学'}</span></li>`).join('');header.after(ul);
    ul.querySelectorAll('a').forEach((a,i)=>a.onclick=e=>{e.preventDefault();openPaper(i);});
+   for(const i of hiddenPapers)ul.children[i].style.display='none';
   };
   if(kind==='catalog'&&offlineItems[course]){
    const d=frame.window.document,li=d.createElement('li');li.id='offline-chapter';li.innerHTML='<span class="parent_tit" id="offlineHeader" title="Expand this branch">软件工程课程复习与在线练习及离线作业</span>';d.querySelector('#course').append(li);
@@ -486,6 +498,18 @@ test('模型返回前题干真的变化时，即使缓存字段已规范仍停�
 test('手动扫描独立缓存，扫描不调用模型，0/0科目可正常跳过',async()=>{
  const h=await harness({extraCourse:true});delete h.local.homeworkCache;await h.start('HW_SCAN');await h.until(s=>!s.running&&s.phase==='done');
  assert.deepEqual(h.local.homeworkCache.courses.map(c=>c.homework.label),['0/4','0/0']);assert.equal(h.stats.modelCalls,0);assert.equal(h.stats.opens.length,0);
+});
+test('首页页码先更新而课程列表后更新时，两页课程都缓存并能进入第二页科目',async()=>{
+ const h=await harness({extraCourse:true,pagedHome:true});
+ await h.start('SCAN_ALL');await h.until(s=>!s.running);
+ assert.equal(h.state().phase,'done',h.state().status);assert.deepEqual(h.stats.visits,[0,1]);
+ assert.equal(h.local.courseCache.courses.length,2);assert.equal(h.local.homeworkCache.courses.length,2);
+});
+
+test('平台隐藏的旧作业不可入队，打开后续可见作业',async()=>{
+ const h=await harness({directoryTitles:['旧学期作业','本学期作业'],hiddenPapers:[0]});
+ await h.start();await h.until(s=>h.stats.opens.length>0||!s.running);
+ assert.deepEqual(h.stats.opens,[1]);
 });
 test('统一扫描只逐科访问一次，同次发布两类进度且保持页面顺序，不开视频或调用模型',async()=>{
  const h=await harness({extraCourse:true});await h.start('SCAN_ALL');await h.until(s=>!s.running&&s.phase==='done');

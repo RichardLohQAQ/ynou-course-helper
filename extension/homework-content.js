@@ -1,8 +1,9 @@
 (() => {
  if(window.top!==window)return;
  if(location.pathname!=='/webindex.action'&&!/^\/hw\/student\/student(?:Start|View)Homework\.action$/.test(location.pathname))return;
- const H=HomeworkLogic,VERSION='1.6.3',documentId=Date.now()+'-'+Math.random().toString(36).slice(2);let busy=false,lastAction=0,scan=null,offlineScan=null,panel=null,resumeButton=null,gradeSample=null,quotaSample=null,runSession=null;
+ const H=HomeworkLogic,VERSION='1.6.4',documentId=Date.now()+'-'+Math.random().toString(36).slice(2);let busy=false,lastAction=0,scan=null,offlineScan=null,panel=null,resumeButton=null,gradeSample=null,quotaSample=null,runSession=null;
  const chapterDocs=new Set();
+ const findCourses=CourseLogic.coursePager();
  const send=async m=>{const r=await chrome.runtime.sendMessage(m);if(r?.error)throw Error(r.error);return r;};
  const get=()=>send({type:'HW_GET'});
  const docs=()=>{const a=[document];for(let i=0;i<a.length;i++)for(const f of a[i].querySelectorAll('iframe')){try{if(f.contentDocument&&!a.includes(f.contentDocument))a.push(f.contentDocument);}catch{}}return a;};
@@ -21,17 +22,19 @@
  }
  async function goHome(s){const a=link(document,'首页');if(!a)throw Error('未找到首页入口。');await click(a,s);}
  function courseRows(){return docs().flatMap(d=>Array.from(d.querySelectorAll('a.studybtn')).filter(H.visible).map(a=>({a,url:a.href,title:H.norm(a.closest('li')?.querySelector('.coursetit')?.textContent||'课程')})));}
+ function coursePage(s,ds,rows){
+  const doc=ds.find(d=>d.location.pathname==='/webContent.action')||rows[0]?.a.ownerDocument;
+  if(!doc)return {};
+  const course=s.courses[s.courseIndex];
+  return findCourses(doc,rows,[s.session,s.phase,s.courseIndex,course?'find':'collect'].join(':'),course&&(row=>sameCourse(row.url,course.url)));
+ }
  function sameCourse(a,b){try{const x=new URL(a),y=new URL(b);return x.origin===H.origin&&['courseId','classId'].every(k=>x.searchParams.get(k)===y.searchParams.get(k)&&y.searchParams.get(k));}catch{return false;}}
  function armChapter(el){const token='hw-'+Date.now();chapterDocs.add(el.ownerDocument);el.ownerDocument.dispatchEvent(new el.ownerDocument.defaultView.CustomEvent('__ynouChapterAction134',{detail:JSON.stringify({action:'arm',token})}));return token;}
  async function openPending(s,d){
   if(s.openClicked)return;
   const target=H.rows(d).find(r=>r.id===s.pending?.id);if(!target)throw Error('目录未找到下一份作业入口。');
   if(!H.visible(target.a)){
-   for(let li=target.a.closest('li')?.parentElement?.closest('li');li;li=li.parentElement?.closest('li')){
-    const header=Array.from(li.children).find(e=>e.matches('.parent_tit')&&H.visible(e));
-    if(header){armChapter(header);await click(header,s,'opening');return;}
-   }
-   throw Error('无法展开下一份作业所在章节。');
+   throw Error('平台已隐藏当前作业入口，请刷新课程目录后重新开始。');
   }
   const live=await command(s,'HW_CLAIM_OPEN',{token:s.pending.token});if(live.running)await click(target.a,live,'opening');
  }
@@ -45,8 +48,8 @@
   const closed=e=>e.getAttribute('title')==='Expand this branch'||e.getAttribute('aria-expanded')==='false'||!e.closest('li')?.querySelector('ul');
   const next=candidates.find(e=>closed(e)&&!scan.tried.has(key(e)));
   if(next){await command(s,'HW_ACTIVITY',{status:'正在展开作业章节：'+H.norm(next.textContent).slice(0,100)+'（已展开 '+scan.tried.size+' 章）'});armChapter(next);if(await click(next,s,continuing?'nextPaper':'catalog')){scan.tried.add(key(next));scan.lastClick=Date.now();}return;}
-  const rows=H.rows(d);if(!rows.length&&Date.now()-scan.at<12000)return;
-  const result=continuing?await command(s,'HW_NEXT_PAPER'):await command(s,'HW_DIRECTORY',{url:d.location.href,rows:rows.map(({a,...r})=>r)});
+  const rows=H.rows(d).filter(row=>H.visible(row.a));if(!rows.length&&Date.now()-scan.at<12000)return;
+  const result=continuing?await command(s,'HW_NEXT_PAPER',{visibleIds:rows.map(r=>r.id)}):await command(s,'HW_DIRECTORY',{url:d.location.href,rows:rows.map(({a,...r})=>r)});
   if(!result.running){show(result.status);return;}
   if(result.phase==='opening')await openPending(result,d);
   else if(result.phase==='home')await goHome(result);
@@ -64,9 +67,14 @@
    if(s.verification.documentId!==documentId){const currentUser=userKey();if(!currentUser)return;await command(s,'HW_VERIFY_READY',{documentId,token:s.verification.token,userKey:currentUser});return;}
   }
   if(['home','scanHome','verifyHome'].includes(s.phase)){
-   const rows=courseRows();if(!rows.length){if(info||cat)await goHome(s);return;}
-   if(!s.courses.length)s=await command(s,'HW_COURSES',{rows:rows.map(({a,...r})=>r)});
-   const current=s.courses[s.courseIndex],row=rows.find(r=>sameCourse(r.url,current.url));if(!row)throw Error('本期课程发生变化，请重新手动扫描。');
+   const rows=courseRows(),result=coursePage(s,ds,rows);
+   if(result.button){await click(result.button,s,s.phase);return;}
+   if(!result.found&&!result.courses){if(!rows.length&&(info||cat))await goHome(s);return;}
+   if(!s.courses.length){
+    s=await command(s,'HW_COURSES',{rows:result.courses});
+    return;
+   }
+   const row=result.found;if(!row)throw Error('已查看全部课程页，未找到当前科目，请重新扫描。');
    const live=await command(s,'HW_ENTER',{url:row.url,documentId});await click(row.a,live);return;
   }
   if(['info','scanInfo','verifyInfo'].includes(s.phase)){
@@ -102,7 +110,12 @@
   if(s.phase==='nextPaper'){
    if(cat&&sameCourse(cat.location.href,s.courses[s.courseIndex].url)){await catalog(s,cat,true);return;}
    if(info&&sameCourse(info.location.href,s.courses[s.courseIndex].url)){const a=link(info,'课程目录');if(a)await click(a,s,'nextPaper');return;}
-   const row=courseRows().find(r=>sameCourse(r.url,s.courses[s.courseIndex].url));if(row)await click(row.a,s,'nextPaper');else if(info||cat)await goHome(s);return;
+   const result=coursePage(s,ds,courseRows());
+   if(result.found)await click(result.found.a,s,'nextPaper');
+   else if(result.button)await click(result.button,s,'nextPaper');
+   else if(result.courses)throw Error('已查看全部课程页，未找到当前科目，请重新扫描。');
+   else if(info||cat)await goHome(s);
+   return;
   }
   if(s.phase==='opening'&&!s.paperTabId&&cat){await openPending(s,cat);return;}
   if(s.phase==='verify'&&Date.now()>=s.verifyAt){

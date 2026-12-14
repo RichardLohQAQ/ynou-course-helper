@@ -1,9 +1,10 @@
 (() => {
  if(window.top!==window)return;
- const VERSION='1.6.3',L=CourseLogic,sleep=ms=>new Promise(r=>setTimeout(r,ms));
+ const VERSION='1.6.4',L=CourseLogic,sleep=ms=>new Promise(r=>setTimeout(r,ms));
  let busy=false,waitSince=Date.now(),lastAction=0,videoBound=null,playAttempted=false,startError="",hasPlayed=false,boundAt=0,lastTime=0,lastAdvance=Date.now(),ending=false,panel;
  let catalogScan=null,lastTickAt=0,lastWakeAt=0,activeToken=null,transition=null,sidebarSearch=null,mediaRevision=0,endedHandler,playingHandler,oldInfo=null;
  const chapterDocuments=new Map();let chapterActionSequence=0,emptyChaptersSkipped=0;
+ const findCourses=L.coursePager();
  for(const name of ['loadstart','emptied'])document.addEventListener?.(name,e=>{if(e.target?.tagName==='VIDEO')mediaRevision++;},true);
  async function send(m){const r=await chrome.runtime.sendMessage(m);if(r?.error)throw Error(r.error);return r;}
  const get=()=>send({type:'GET'}),patch=(p,status)=>send({type:'PATCH',patch:p,status});
@@ -199,9 +200,13 @@
      if(Date.now()-waitSince>60000)await stop('课程列表 60 秒内未加载，请检查网络后刷新首页再开始。');
      return;
     }
-    let courses=s.courses;
-    if(!courses.length){courses=[...new Map(rows.map(r=>[r.url,{url:r.url,title:r.title}])).values()];await patch({courses},'识别到 '+courses.length+' 门本期课程');}
-    const row=rows.find(r=>r.url===courses[s.courseIndex].url);if(!row){await stop('未找到下一科目的学习入口。');return;}
+    const current=s.courses[s.courseIndex];
+    const roster=rows[0].a.ownerDocument||ds.find(d=>d.location?.pathname==='/webContent.action')||document;
+    const result=findCourses(roster,rows,[s.phase,s.courseIndex,current?'find':'collect'].join(':'),current&&(row=>row.url===current.url));
+    if(result.button){await click(result.button);return;}
+    if(!current){if(result.courses?.length)await patch({courses:result.courses},'识别到 '+result.courses.length+' 门本期课程');return;}
+    const row=result.found;
+    if(!row){if(result.courses)await stop('已查看全部课程页，未找到当前科目，请重新扫描。');return;}
     await patch({phase:scanning?'scanInfo':'info'},(scanning?'扫描视频进度：':'检查科目：')+row.title);await click(row.a);return;
    }
    if(s.phase==='scanInfo'){

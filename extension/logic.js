@@ -52,7 +52,45 @@
     if(error.name==='AbortError')return '播放请求被页面中断，请点击播放器重试。';
     return '播放失败：'+(error.name||'未知错误')+'。请点击播放器重试。';
   }
-  const api = {completed, resource, order, trusted, quota, plan, newBatch, batchDue, nextVideo, startVideo, playbackError};
+  function coursePager() {
+    let previous;
+    return function (doc, rows, scope, match) {
+      if (previous?.doc !== doc || previous?.scope !== scope) {
+        previous = {doc, scope, pending: null, started: false, courses: new Map()};
+      }
+      const state = previous;
+      const pager = doc.querySelector('#pager');
+      const page = Number(pager?.querySelector('.current')?.textContent.trim());
+      const signature = JSON.stringify(rows.map(row => row.url));
+      if (state.pending) {
+        const {expected, oldSignature, at} = state.pending;
+        // The page number updates immediately, before the request replaces the course list.
+        if (page !== expected || signature === oldSignature || !rows.length) {
+          if (Date.now() - at >= 20000) throw Error('课程列表第 '+expected+' 页未加载，请返回首页后重新开始。');
+          return {};
+        }
+        state.pending = null;
+      }
+      if (!rows.length) return {};
+      const found = match && rows.find(match);
+      if (found) return {found};
+      const go = (button, expected) => {
+        state.pending = {expected, oldSignature: signature, at: Date.now()};
+        return {button};
+      };
+      if (!state.started && page > 1) {
+        const first = pager.querySelector('a.pagebar-first[href]');
+        if (!first) throw Error('未找到课程列表首页按钮。');
+        return go(first, 1);
+      }
+      state.started = true;
+      for (const row of rows) state.courses.set(row.url, {url: row.url, title: row.title});
+      const next = page > 0 && pager.querySelector('a.arrowright[href]');
+      if (next) return go(next, page + 1);
+      return {courses: Array.from(state.courses.values())};
+    };
+  }
+  const api = {completed, resource, order, trusted, quota, plan, newBatch, batchDue, nextVideo, startVideo, playbackError, coursePager};
   root.CourseLogic = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(globalThis);
